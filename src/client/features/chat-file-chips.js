@@ -1161,10 +1161,10 @@ export function createChatFileChipsController(store, options = {}) {
     return typeof bs?.openFile === 'function'
   }
 
-  const cachePut = (key, val) => {
+  const cachePut = (key, val, statVerified = false) => {
     if (!key || !val) return
     if (resolvedCache.has(key)) resolvedCache.delete(key)
-    resolvedCache.set(key, val)
+    resolvedCache.set(key, { path: val, statVerified: Boolean(statVerified) })
     if (resolvedCache.size > CFC_CACHE_LIMIT) {
       const oldest = resolvedCache.keys().next().value
       if (oldest !== undefined) resolvedCache.delete(oldest)
@@ -1272,7 +1272,7 @@ export function createChatFileChipsController(store, options = {}) {
     if (cwd && typeof workspaceFiles?.stat === 'function') {
       const directPath = resolveChipWorkspacePath(cwd, cleanPath, homeDir)
       const ok = await statRegularFile(workspaceFiles, sessionId, directPath, hostId, signal)
-      if (ok === true) return { path: directPath, confirmedMissing: false }
+      if (ok === true) return { path: directPath, confirmedMissing: false, statVerified: true }
       if (ok === false) sawExplicitNotFound = true
     }
     if (signal?.aborted) return { path: '', confirmedMissing: false }
@@ -1296,7 +1296,7 @@ export function createChatFileChipsController(store, options = {}) {
         if (searchRes && searchRes.ok === true && Array.isArray(searchRes.value?.matches)) {
           const matchedRel = pickBestWorkspaceFileMatch(searchRes.value.matches, cleanPath)
           if (matchedRel) {
-            return { path: resolveChipWorkspacePath(cwd, matchedRel, homeDir), confirmedMissing: false }
+            return { path: resolveChipWorkspacePath(cwd, matchedRel, homeDir), confirmedMissing: false, statVerified: true }
           }
           sawExplicitNotFound = true
         }
@@ -1312,7 +1312,7 @@ export function createChatFileChipsController(store, options = {}) {
         if (listRes && listRes.ok === true && Array.isArray(listRes.value)) {
           const matchedRel = pickBestWorkspaceFileMatch(listRes.value, cleanPath)
           if (matchedRel) {
-            return { path: resolveChipWorkspacePath(cwd, matchedRel, homeDir), confirmedMissing: false }
+            return { path: resolveChipWorkspacePath(cwd, matchedRel, homeDir), confirmedMissing: false, statVerified: false }
           }
         }
       } catch { /* fail-open to cross-directory session memory */ }
@@ -1342,13 +1342,13 @@ export function createChatFileChipsController(store, options = {}) {
         if (memMatch) {
           if (isAbsoluteWorkspacePath(memMatch)) {
             const ok = await statRegularFile(workspaceFiles, sessionId, memMatch, hostId, signal)
-            if (ok === true) return { path: memMatch, confirmedMissing: false }
+            if (ok === true) return { path: memMatch, confirmedMissing: false, statVerified: true }
           } else {
             for (const rootDir of [cwd, ...candidateRoots]) {
               if (!rootDir || signal?.aborted) continue
               const joined = resolveChipWorkspacePath(rootDir, memMatch, homeDir)
               const ok = await statRegularFile(workspaceFiles, sessionId, joined, hostId, signal)
-              if (ok === true) return { path: joined, confirmedMissing: false }
+              if (ok === true) return { path: joined, confirmedMissing: false, statVerified: true }
             }
           }
         }
@@ -1365,7 +1365,7 @@ export function createChatFileChipsController(store, options = {}) {
         if (hasSlash) {
           const candidate = resolveChipWorkspacePath(rootDir, cleanPath, homeDir)
           const ok = await statRegularFile(workspaceFiles, sessionId, candidate, hostId, signal)
-          if (ok === true) return { path: candidate, confirmedMissing: false }
+          if (ok === true) return { path: candidate, confirmedMissing: false, statVerified: true }
           if (ok === false) sawExplicitNotFound = true
         } else {
           const probes = CFC_COMMON_SOURCE_SUBDIRS.map((sub) => {
@@ -1376,7 +1376,7 @@ export function createChatFileChipsController(store, options = {}) {
             probes.map((p) => statRegularFile(workspaceFiles, sessionId, p, hostId, signal))
           )
           for (let p = 0; p < probes.length; p += 1) {
-            if (results[p] === true) return { path: probes[p], confirmedMissing: false }
+            if (results[p] === true) return { path: probes[p], confirmedMissing: false, statVerified: true }
             if (results[p] === false) sawExplicitNotFound = true
           }
         }
@@ -1421,23 +1421,33 @@ export function createChatFileChipsController(store, options = {}) {
       return openResolvedFileInSidebar({ sessionId, resolvedPath: cleanPath, cwd, hostId, line })
     }
     const cacheKey = `${sessionId}\0${cleanPath.toLowerCase()}`
-    const cached = resolvedCache.get(cacheKey)
+    const cachedEntry = resolvedCache.get(cacheKey)
+    const cached = typeof cachedEntry === 'string' ? cachedEntry : cachedEntry?.path
+    const cachedStatVerified = Boolean(cachedEntry && typeof cachedEntry === 'object' && cachedEntry.statVerified)
     if (cached && isSafeChipPath(cached)) {
-      try {
-        if (openResolvedFileInSidebar({ sessionId, resolvedPath: cached, cwd, hostId, line })) {
-          return true
-        }
-      } catch { /* stale cached target; evict so next click re-resolves */ }
+      let cacheValid = true
+      if (hasStatApi && cachedStatVerified) {
+        const ok = await statRegularFile(workspaceFiles, sessionId, cached, hostId)
+        if (destroyed) return false
+        if (ok === false) cacheValid = false
+      }
+      if (cacheValid) {
+        try {
+          if (openResolvedFileInSidebar({ sessionId, resolvedPath: cached, cwd, hostId, line })) {
+            return true
+          }
+        } catch { /* stale cached target; evict and fall through to re-resolve */ }
+      }
       resolvedCache.delete(cacheKey)
-      return false
     }
 
     // Tier 1: Synchronous match against explicit file mentions/links/openTabs in the same session
     const domMatch = findKnownPathInSessionContext(doc, chipEl, cleanPath, sessionId, cwd, homeDir, getService)
     if (domMatch && isSafeChipPath(domMatch)) {
-      if (!hasStatApi || (await statRegularFile(workspaceFiles, sessionId, domMatch, hostId)) !== false) {
+      const domStat = hasStatApi ? await statRegularFile(workspaceFiles, sessionId, domMatch, hostId) : null
+      if (domStat !== false) {
         if (destroyed) return false
-        cachePut(cacheKey, domMatch)
+        cachePut(cacheKey, domMatch, domStat === true)
         return openResolvedFileInSidebar({ sessionId, resolvedPath: domMatch, cwd, hostId, line })
       }
     }
@@ -1481,7 +1491,7 @@ export function createChatFileChipsController(store, options = {}) {
         if (destroyed || abortCtrl?.signal?.aborted) return false
         confirmedMissing = Boolean(remoteRes?.confirmedMissing)
         if (remoteRes?.path && isSafeChipPath(remoteRes.path)) {
-          cachePut(cacheKey, remoteRes.path)
+          cachePut(cacheKey, remoteRes.path, Boolean(remoteRes.statVerified))
           return openResolvedFileInSidebar({ sessionId, resolvedPath: remoteRes.path, cwd, hostId, line })
         }
       } finally {

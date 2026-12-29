@@ -1872,7 +1872,10 @@ export function createStudioPanel(store, services = {}) {
       sections.push(dockEl('section', { className: 'group' }, [
         dockEl('div', { className: 'group-title', text: t('secOptics') }),
         renderToggle(t('lblNativeSkin'), t('descNativeSkin'), cfg.nativeSkin !== false, (v) => store.update({ nativeSkin: v })),
-        renderToggle(t('lblChromeMatch'), t('descChromeMatch'), cfg.chromeMatch !== false, (v) => store.update({ chromeMatch: v })),
+        renderSegmented(t('lblChromeMatch'), t('descChromeMatch'), cfg.chromeMatch || 'sidebar', [
+          ['sidebar', t('optChromeSidebar')],
+          ['canvas', t('optChromeCanvas')],
+        ], (v) => store.update({ chromeMatch: v })),
         renderSegmented(t('lblPermissionIconTone'), t('descPermissionIconTone'), cfg.permissionIconTone || 'duotone', [
           ['off', t('optPermOff')],
           ['duotone', t('optPermDuotone')],

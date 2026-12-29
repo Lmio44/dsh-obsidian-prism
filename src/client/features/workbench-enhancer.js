@@ -21,7 +21,7 @@ const MAX_ACTIVE_RANGES = 48
 const LONG_CODE_LINE_THRESHOLD = 48
 const CODE_FOLD_BTN_CLASS = 'op-code-fold-btn'
 const STREAM_SKIP_SEL = 'textarea, input, script, style, pre, code, table, #dsh-prism-studio-host, #dsh-prism-pulse-popover, #dsh-prism-overview-card'
-const STREAM_SCOPE_SEL = '[data-streaming]:not([data-streaming="false"]), [data-chat-running]:not([data-chat-running="false"])'
+const STREAM_SCOPE_SEL = '[data-streaming]:not([data-streaming="false"]):not([data-streaming="0"]), [data-chat-running]:not([data-chat-running="false"]):not([data-chat-running="0"])'
 
 export function streamFadeCapability({ enabled = true, streamFade = true, motionLevel = 'full', reducedMotion = false, highlights = true } = {}) {
   const active = Boolean(enabled && streamFade && motionLevel !== 'off' && !reducedMotion)

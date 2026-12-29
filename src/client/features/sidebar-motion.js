@@ -31,15 +31,35 @@ export function smCollectNodes(frame, doc = null) {
   // Native layout handles drawer overlays, open right sidebars, and open Overview cards
   if (frame.hasAttribute?.('data-sidebar-drawer')) return null
   if (frame.hasAttribute?.('data-rightbar-fullscreen')) return null
-  if (frame.hasAttribute?.('data-rightbar-collapsed') === false && frame.querySelector?.('[data-sidebar-right-open]:not([data-sidebar-right-open="false"])')) {
-    return null
+  if (frame.hasAttribute?.('data-rightbar-collapsed') === false) {
+    const rightOpenNodes = typeof frame.querySelectorAll === 'function'
+      ? frame.querySelectorAll('[data-sidebar-right-open]:not([data-sidebar-right-open="false"]):not([data-sidebar-right-open="0"])')
+      : []
+    for (let i = 0; i < rightOpenNodes.length; i += 1) {
+      const rn = rightOpenNodes[i]
+      if (rn && !rn.hidden && !rn.closest?.('[hidden], [inert], [aria-hidden="true"]')) return null
+    }
   }
   const rootDoc = doc || frame.ownerDocument || (typeof document !== 'undefined' ? document : null)
   if (rootDoc?.querySelector?.('#dsh-prism-overview-card[data-visible="1"]')) return null
 
   const sidebarCol = frame.querySelector('[class*="_sidebarCol"]')
   const sidebarInner = sidebarCol?.firstElementChild || sidebarCol
-  const conv = frame.querySelector('[data-conversation-content]:not([data-conversation-variant="embedded"])')
+  const convCandidates = typeof frame.querySelectorAll === 'function'
+    ? frame.querySelectorAll('[data-conversation-content]:not([data-conversation-variant="embedded"])')
+    : []
+  let conv = null
+  for (let i = 0; i < convCandidates.length; i += 1) {
+    const c = convCandidates[i]
+    if (!c || c.hidden || c.style?.display === 'none' || c.style?.visibility === 'hidden') continue
+    if (c.closest?.('[hidden], [inert], [aria-hidden="true"]')) continue
+    if (!conv) conv = c
+    if (typeof c.getBoundingClientRect === 'function') {
+      const r = c.getBoundingClientRect()
+      if (r && r.width > 0 && r.height > 0) { conv = c; break }
+    }
+  }
+  if (!conv) conv = frame.querySelector('[data-conversation-content]:not([data-conversation-variant="embedded"]):not([hidden])')
   const scroller = conv?.querySelector?.('[data-conversation-scroll]') || frame.querySelector('[data-conversation-scroll]')
   const chatCol = scroller?.firstElementChild || null
   const composer = conv?.querySelector?.('[data-composer-card]') || frame.querySelector('[data-composer-card]')

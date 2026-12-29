@@ -2178,11 +2178,16 @@ export function createPixelMascotsController(store, hostCtx = null, options = {}
         let overlay = null
         let stageHandle = null
         let keyListener = null
+        let tavernThemeObs = null
         let sessionDisposed = false
 
         const cleanupSession = () => {
           if (sessionDisposed) return
           sessionDisposed = true
+          if (tavernThemeObs) {
+            try { tavernThemeObs.disconnect() } catch { /* ignore */ }
+            tavernThemeObs = null
+          }
           if (keyListener) {
             document.removeEventListener('keydown', keyListener, true)
             keyListener = null
@@ -2204,11 +2209,27 @@ export function createPixelMascotsController(store, hostCtx = null, options = {}
         }
 
         const openModal = ({ title, content, actions, onClose, onCancel }) => {
-          const isLight = !document.body?.hasAttribute?.('data-ds-dark-theme')
+          const syncOverlayTheme = () => {
+            if (!overlay) return
+            const isLightNow = !document.body?.hasAttribute?.('data-ds-dark-theme')
+            if (isLightNow) overlay.setAttribute('data-light', '1')
+            else overlay.removeAttribute('data-light')
+          }
           overlay = document.createElement('div')
           overlay.setAttribute(TAVERN_MODAL_ATTR, '1')
           overlay.setAttribute('data-ag-owned', '1')
-          if (isLight) overlay.setAttribute('data-light', '1')
+          syncOverlayTheme()
+          if (typeof MutationObserver === 'function' && document.body) {
+            try {
+              tavernThemeObs = new MutationObserver(() => {
+                if (!sessionDisposed) syncOverlayTheme()
+              })
+              tavernThemeObs.observe(document.body, {
+                attributes: true,
+                attributeFilter: ['data-ds-dark-theme'],
+              })
+            } catch { tavernThemeObs = null }
+          }
           overlay.setAttribute('role', 'dialog')
           overlay.setAttribute('aria-modal', 'true')
           overlay.setAttribute('aria-label', String(title || tavernTr('masTavernTitle')))

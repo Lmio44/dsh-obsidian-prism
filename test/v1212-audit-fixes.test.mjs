@@ -29,7 +29,9 @@ import { DEFAULT_CONFIG } from '../src/shared/config-schema.js'
 import { MESSAGES } from '../src/shared/i18n.js'
 
 const require = createRequire(import.meta.url)
-const { JSDOM } = require('jsdom')
+let JSDOM = null
+try { ({ JSDOM } = require('jsdom')) } catch { JSDOM = null }
+const jsdomTest = (name, fn) => test(name, { skip: !JSDOM && 'jsdom devDependency not installed' }, fn)
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 function makeStore(initial = {}) {
@@ -88,7 +90,7 @@ function withDomGlobals(win, fn) {
   }
 }
 
-test('P0-1: codex-flow does not self-trigger a 10Hz pill rebuild loop', async () => {
+jsdomTest('P0-1: codex-flow does not self-trigger a 10Hz pill rebuild loop', async () => {
   const dom = new JSDOM(`<!doctype html><body><div id="turn">
     <div data-step-process data-status="done">s1</div>
     <div data-step-process data-status="done">s2</div>
@@ -135,7 +137,7 @@ test('P0-2 & P3-26: studio-panel dark-mode .mascot-lineup stays dark, import che
   assert.ok(prismSettingsSearch(idx, 'chrome').some((e) => e.key === 'lblChromeMatch'))
 })
 
-test('P0-3 & P2-15: home-plaque releases admire mode on window pointerup, recovers after Escape, and ignores hidden Hero panes', () => {
+jsdomTest('P0-3 & P2-15: home-plaque releases admire mode on window pointerup, recovers after Escape, and ignores hidden Hero panes', () => {
   const dom = new JSDOM(`<!doctype html><body>
     <div data-phase="hero" hidden><div data-conversation-scroll></div></div>
     <div data-conversation-content><div data-conversation-scroll></div></div>
@@ -181,7 +183,7 @@ test('P0-3 & P2-15: home-plaque releases admire mode on window pointerup, recove
   })
 })
 
-test('P1-5: strict-input-focus allows Prism selection/basket/context/btw/artifact actions to focus composer', () => {
+jsdomTest('P1-5: strict-input-focus allows Prism selection/basket/context/btw/artifact actions to focus composer', () => {
   const dom = new JSDOM(`<!doctype html><body>
     <div data-composer-card><textarea id="ed"></textarea></div>
     <div id="dsh-prism-sel-pill"><button id="b-sel">quote</button></div>
@@ -264,20 +266,24 @@ test('P1-8: host wallpaper route validates slash boundary, HEAD has zero body, m
     assert.equal(malformed.statusCode, 400)
 
     // Malformed dsh.cyrene.v1 JSON must NOT abort Prism boot script
-    const dom = new JSDOM('<!doctype html><body data-ds-dark-theme></body>', {
-      url: 'https://example.invalid/',
-      runScripts: 'outside-only',
-    })
-    dom.window.localStorage.setItem('dsh.cyrene.v1', '{broken-json')
-    dom.window.localStorage.setItem('dsh.obsidianPrism.v1', JSON.stringify({ enabled: true, palette: 'obsidian' }))
-    dom.window.eval(bootScript)
-    assert.equal(dom.window.document.documentElement.getAttribute('data-dsh-prism-boot'), 'obsidian-dark')
+    if (JSDOM) {
+      const dom = new JSDOM('<!doctype html><body data-ds-dark-theme></body>', {
+        url: 'https://example.invalid/',
+        runScripts: 'outside-only',
+      })
+      dom.window.localStorage.setItem('dsh.cyrene.v1', '{broken-json')
+      dom.window.localStorage.setItem('dsh.obsidianPrism.v1', JSON.stringify({ enabled: true, palette: 'obsidian' }))
+      dom.window.eval(bootScript)
+      assert.equal(dom.window.document.documentElement.getAttribute('data-dsh-prism-boot'), 'obsidian-dark')
+    } else {
+      assert.match(bootScript, /try\s*\{[^}]*JSON\.parse\(cyRaw\)/)
+    }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
 })
 
-test('P1-9: chat-file-chips prefers href over title so descriptive or missing tooltips never break chip links', () => {
+jsdomTest('P1-9: chat-file-chips prefers href over title so descriptive or missing tooltips never break chip links', () => {
   const dom = new JSDOM(`<!doctype html><body>
     <div data-chat-turn><div class="markdown-body"><a id="lnk" href="file:///C:/repo/demo.ts" title="File not found: old">demo.ts</a></div></div>
   </body>`, { url: 'https://example.invalid/' })
@@ -305,7 +311,7 @@ test('P1-9: chat-file-chips prefers href over title so descriptive or missing to
   })
 })
 
-test('P1-11 & P1-14: conv-aura defaults missing ambientIntensity to 100, honors explicit 0, and swaps webgl2-locked canvas for 2D fallback', () => {
+jsdomTest('P1-11 & P1-14: conv-aura defaults missing ambientIntensity to 100, honors explicit 0, and swaps webgl2-locked canvas for 2D fallback', () => {
   const dom = new JSDOM(`<!doctype html><body>
     <div data-conversation-content><div data-composer-card></div></div>
   </body>`, { url: 'https://example.invalid/' })
@@ -353,7 +359,7 @@ test('P1-11 & P1-14: conv-aura defaults missing ambientIntensity to 100, honors 
   })
 })
 
-test('P1-12: conv-reorder rebinds automatically when [data-sidebar-list-area] mounts or remounts', async () => {
+jsdomTest('P1-12: conv-reorder rebinds automatically when [data-sidebar-list-area] mounts or remounts', async () => {
   const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', { url: 'https://example.invalid/' })
   await withDomGlobals(dom.window, async () => {
     const now = Date.now()
@@ -385,12 +391,7 @@ test('P1-12: conv-reorder rebinds automatically when [data-sidebar-list-area] mo
   })
 })
 
-test('P2-15, P2-16, P2-17, P2-18, P2-21, P2-22, P2-23, P3-24, P3-25, P3-27 regressions', async () => {
-  // P2-16 reading-nav ignores data-sidebar-right-open="false"
-  const domAvoid = new JSDOM('<div data-sidebar-right-open="false"></div>', { url: 'https://example.invalid/' })
-  domAvoid.window.HTMLElement.prototype.getBoundingClientRect = () => ({ left: 800, right: 1200, width: 400, height: 600 })
-  assert.equal(computeBottomRightAvoidance(domAvoid.window.document, { innerWidth: 1280, innerHeight: 720 }, 16).right, 16)
-
+test('P2-23, P3-24, P3-25 pure regressions (zero-dep)', async () => {
   // P2-23 hot-reload rejects HTTP 200 HTML SPA fallback
   let reloaded = 0
   const bridge = createHostHotReloadBridge({
@@ -434,6 +435,13 @@ test('P2-15, P2-16, P2-17, P2-18, P2-21, P2-22, P2-23, P3-24, P3-25, P3-27 regre
   assert.ok(codexThemeJs.includes('Закрыто'))
   assert.ok(codexThemeJs.includes('우클릭'))
   assert.match(codexThemeJs, /deepy:\s*\{\s*clawd:\s*false,\s*cat:\s*false,\s*dragon:\s*false,\s*whale:\s*true\s*\}/)
+})
+
+jsdomTest('P2-15, P2-16, P2-17, P2-18, P2-21, P2-22, P3-27 DOM regressions', async () => {
+  // P2-16 reading-nav ignores data-sidebar-right-open="false"
+  const domAvoid = new JSDOM('<div data-sidebar-right-open="false"></div>', { url: 'https://example.invalid/' })
+  domAvoid.window.HTMLElement.prototype.getBoundingClientRect = () => ({ left: 800, right: 1200, width: 400, height: 600 })
+  assert.equal(computeBottomRightAvoidance(domAvoid.window.document, { innerWidth: 1280, innerHeight: 720 }, 16).right, 16)
 
   // P2-21 conflict-guard scans >6000-char stylesheets and clears attrs when disabled
   const domCg = new JSDOM(`<!doctype html><head><style id="big" data-plugin-css="custom-theme">${'/* pad */\n'.repeat(700)}:root{--dsw-alias-bg-base:#111;--dsw-alias-label-primary:#eee;--dsw-alias-brand-primary:#58f;}</style></head><body></body>`, { url: 'https://example.invalid/' })

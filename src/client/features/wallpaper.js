@@ -400,6 +400,7 @@ export function createWallpaperController(store) {
   let libraryHydratePromise = null
   let mediaGen = 0
   let hydrateInFlight = null
+  let hydrateInFlightGen = 0
   let lastSavedAt = 0
   let lastActiveId = null
   let destroyed = false
@@ -766,6 +767,7 @@ export function createWallpaperController(store) {
       && !blurred
       && !reducedMotion()
       && !batterySaverActive()
+      && !isExternalWallpaperActive()
       && cfg.motionLevel !== 'off'
       && cfg.motionLevel !== 'subtle'
       && typeof requestAnimationFrame === 'function'
@@ -778,7 +780,7 @@ export function createWallpaperController(store) {
         procRaf = 0
         if (destroyed) return
         const liveCfg = store.get()
-        if (!isBuiltinWorldActive(liveCfg) || document.hidden || blurred || reducedMotion() || batterySaverActive() || liveCfg.motionLevel === 'off' || liveCfg.motionLevel === 'subtle') {
+        if (!isBuiltinWorldActive(liveCfg) || document.hidden || blurred || reducedMotion() || batterySaverActive() || isExternalWallpaperActive() || liveCfg.motionLevel === 'off' || liveCfg.motionLevel === 'subtle') {
           return
         }
         if (procLastTs && ts - procLastTs < 40) {
@@ -810,9 +812,13 @@ export function createWallpaperController(store) {
     }
   }
 
+  const isExternalWallpaperActive = () => (
+    document.documentElement?.getAttribute?.('data-dsh-prism-ext-wallpaper') === '1'
+  )
+
   const isParallaxEligibleNow = (cfg = store.get()) => {
     if (destroyed) return false
-    const extWallpaper = document.documentElement?.getAttribute?.('data-dsh-prism-ext-wallpaper') === '1'
+    const extWallpaper = isExternalWallpaperActive()
     const hasMedia = Boolean(currentMeta || isBuiltinWorldActive(cfg))
     return isWallpaperParallaxEligible({
       enabled: cfg?.enabled,
@@ -849,6 +855,7 @@ export function createWallpaperController(store) {
     const wantProcPtr = Boolean(
       procCanvas
       && isBuiltinWorldActive(cfg)
+      && !isExternalWallpaperActive()
       && !document.hidden
       && !blurred
       && !reducedMotion()
@@ -1064,8 +1071,9 @@ export function createWallpaperController(store) {
   }
 
   const hydrateFromStorage = async () => {
-    if (hydrateInFlight && !currentMeta) return hydrateInFlight
+    if (hydrateInFlight && hydrateInFlightGen === mediaGen && !currentMeta) return hydrateInFlight
     const gen = ++mediaGen
+    hydrateInFlightGen = gen
     const run = (async () => {
       try {
         await ensureLibraryIndex()
@@ -1125,7 +1133,10 @@ export function createWallpaperController(store) {
     try {
       return await run
     } finally {
-      if (hydrateInFlight === run) hydrateInFlight = null
+      if (hydrateInFlight === run) {
+        hydrateInFlight = null
+        hydrateInFlightGen = 0
+      }
     }
   }
 
@@ -1338,6 +1349,36 @@ export function createWallpaperController(store) {
   window.addEventListener('resize', onResize, { passive: true })
   window.addEventListener('dsh-prism-battery-saver-change', onBatterySaver)
 
+  let extWpAttrObs = null
+  if (typeof MutationObserver === 'function' && document.documentElement) {
+    try {
+      extWpAttrObs = new MutationObserver(() => {
+        if (!destroyed) syncPlayback()
+      })
+      extWpAttrObs.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['data-dsh-prism-ext-wallpaper'],
+      })
+    } catch { extWpAttrObs = null }
+  }
+
+  let reducedMotionMql = null
+  const onReducedMotionChange = () => {
+    if (!destroyed) syncPlayback()
+  }
+  try {
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      const mql = window.matchMedia('(prefers-reduced-motion: reduce)')
+      if (mql && typeof mql.addEventListener === 'function') {
+        mql.addEventListener('change', onReducedMotionChange)
+        reducedMotionMql = mql
+      } else if (mql && typeof mql.addListener === 'function') {
+        mql.addListener(onReducedMotionChange)
+        reducedMotionMql = mql
+      }
+    }
+  } catch { reducedMotionMql = null }
+
   const unsub = store.subscribe(() => {
     const cfg = store.get()
     if (cfg.enabled && cfg.wallpaperEnabled && !currentMeta && wpResolveBuiltinWorldId(cfg.wallpaperBuiltin) === 'none') {
@@ -1375,10 +1416,25 @@ export function createWallpaperController(store) {
       destroyed = true
       mediaGen += 1
       hydrateInFlight = null
+      hydrateInFlightGen = 0
       clearVideoResampleTimer()
       stopProceduralLoop()
       resetStageTransform()
       syncMicaThemeObserver(false)
+      if (extWpAttrObs) {
+        try { extWpAttrObs.disconnect() } catch { /* ignore */ }
+        extWpAttrObs = null
+      }
+      if (reducedMotionMql) {
+        try {
+          if (typeof reducedMotionMql.removeEventListener === 'function') {
+            reducedMotionMql.removeEventListener('change', onReducedMotionChange)
+          } else if (typeof reducedMotionMql.removeListener === 'function') {
+            reducedMotionMql.removeListener(onReducedMotionChange)
+          }
+        } catch { /* ignore */ }
+        reducedMotionMql = null
+      }
       unsub()
       exitAdmire()
       clearMicaVars()

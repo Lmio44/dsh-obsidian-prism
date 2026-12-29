@@ -605,6 +605,7 @@ export function createContextAnnotationsController(store, ctx) {
   }
 
   const openShareModal = (text, title) => {
+    syncBasketSession()
     closeShareModal()
     closeSelPill()
     closeCtxMenu()
@@ -766,6 +767,7 @@ export function createContextAnnotationsController(store, ctx) {
   }
 
   const showSelectionPill = (selectedText, rect) => {
+    syncBasketSession()
     closeSelPill()
     if (!isEnabled() || !selectedText || !rect) return
     const { t } = createTranslator(store.get().language)
@@ -852,6 +854,7 @@ export function createContextAnnotationsController(store, ctx) {
   }
 
   const showContextMenu = (ev, turnEl, codeEl, selectedText) => {
+    syncBasketSession()
     closeCtxMenu()
     closeSelPill()
     const { t } = createTranslator(store.get().language)
@@ -976,6 +979,7 @@ export function createContextAnnotationsController(store, ctx) {
   let turnMoreTimer = 0
 
   const openBtwDrawer = (seedQuote = '') => {
+    syncBasketSession()
     closeBtwDrawer()
     closeCtxMenu()
     closeSelPill()
@@ -1097,6 +1101,7 @@ export function createContextAnnotationsController(store, ctx) {
   }
 
   const openTurnMoreMenu = (btn, tailEl) => {
+    syncBasketSession()
     const sameBtn = activeTurnMoreBtn === btn && ctxMenuEl && ctxMenuEl.isConnected
     closeCtxMenu()
     closeSelPill()
@@ -1200,11 +1205,17 @@ export function createContextAnnotationsController(store, ctx) {
     }
     if (!turnMoreObs && typeof MutationObserver === 'function') {
       const target = document.getElementById('root') || document.body
+      const isOwnTurnMoreNode = (n) => Boolean(
+        n && (n.getAttribute?.(CA_TURN_MORE_ATTR) === '1' || n.closest?.(`[${CA_TURN_MORE_ATTR}="1"]`))
+      )
       turnMoreObs = new MutationObserver((records) => {
         if (disposed) return
         for (let i = 0; i < records.length; i += 1) {
-          const t = records[i]?.target
-          if (t?.getAttribute?.(CA_TURN_MORE_ATTR) === '1') continue
+          const rec = records[i]
+          if (isOwnTurnMoreNode(rec?.target)) continue
+          const added = rec?.addedNodes ? [...rec.addedNodes] : []
+          const removed = rec?.removedNodes ? [...rec.removedNodes] : []
+          if ((added.length || removed.length) && added.every(isOwnTurnMoreNode) && removed.every(isOwnTurnMoreNode)) continue
           scheduleTurnMoreSync()
           break
         }
@@ -1251,15 +1262,27 @@ export function createContextAnnotationsController(store, ctx) {
   document.addEventListener('contextmenu', onContextMenu, true)
   document.addEventListener('pointerdown', onPointerDown, true)
   document.addEventListener('keydown', onKeyDown, true)
+  syncBasketSession()
   syncTurnMoreObserver()
 
-  let unsubSession = null
+  const sessionUnsubs = []
+  const onHostSessionChange = () => {
+    if (syncBasketSession()) renderBasket()
+  }
   try {
-    const mounted = ctx?.sidebarRight?.mounted
+    const sidebar = typeof ctx?.get === 'function' ? ctx.get('sidebarRight') : ctx?.sidebarRight
+    const mounted = sidebar?.mounted
     if (typeof mounted?.subscribe === 'function') {
-      unsubSession = mounted.subscribe(() => {
-        if (syncBasketSession()) renderBasket()
-      })
+      const u = mounted.subscribe(onHostSessionChange)
+      if (typeof u === 'function') sessionUnsubs.push(u)
+    }
+  } catch { /* optional host service */ }
+  try {
+    const sessions = typeof ctx?.get === 'function' ? ctx.get('sessions') : ctx?.sessions
+    const active = sessions?.active
+    if (typeof active?.subscribe === 'function') {
+      const u = active.subscribe(onHostSessionChange)
+      if (typeof u === 'function') sessionUnsubs.push(u)
     }
   } catch { /* optional host service */ }
 
@@ -1293,7 +1316,10 @@ export function createContextAnnotationsController(store, ctx) {
       disposed = true
       clearTimeout(feedbackTimer)
       unsub()
-      try { unsubSession?.() } catch { /* optional host service */ }
+      while (sessionUnsubs.length > 0) {
+        const fn = sessionUnsubs.pop()
+        try { fn() } catch { /* optional host service */ }
+      }
       if (turnMoreObs) {
         try { turnMoreObs.disconnect() } catch { /* ignore */ }
         turnMoreObs = null
